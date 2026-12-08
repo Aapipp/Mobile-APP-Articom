@@ -1,114 +1,146 @@
 import 'package:flutter/material.dart';
-import 'package:firebase_core/firebase_core.dart';
-import 'firebase_options.dart';
+import 'auth/clerk_account.dart';
+import 'auth/clerk_workspace_native.dart'
+    if (dart.library.js_interop) 'auth/clerk_workspace_web.dart';
+import 'core/constants/clerk_config.dart';
 import 'core/theme/app_theme.dart';
 import 'data/workspace_repository.dart';
 import 'models/analysis_result_model.dart';
-import 'screens/splash_screen.dart';
-import 'screens/login_screen.dart';
-import 'screens/register_screen.dart';
-import 'screens/otp_verification_screen.dart';
 import 'screens/home_dashboard_screen.dart';
 import 'screens/upload_journal_screen.dart';
 import 'screens/analysis_result_screen.dart';
+import 'services/api_service.dart';
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  try {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-  } catch (e) {
-    debugPrint('Firebase belum dikonfigurasi pada platform ini: $e');
+  if (!ClerkConfig.isSupported) {
+    runApp(const ClerkStartup(
+      errorMessage: 'Login Clerk tersedia di Android dan web.',
+    ));
+    return;
   }
-  runApp(const ArticommApp());
+  if (!ClerkConfig.isConfigured) {
+    runApp(const ClerkStartup(
+      errorMessage:
+          'Login Clerk belum dikonfigurasi. Atur Publishable Key Clerk yang valid.',
+    ));
+    return;
+  }
+  runApp(
+    ClerkWorkspace(
+      publishableKey: ClerkConfig.publishableKey.trim(),
+      builder: (account, login, delegates) => ArticommApp(
+        clerkAccount: account,
+        clerkLogin: login,
+        localizationsDelegates: delegates,
+      ),
+    ),
+  );
 }
 
-class ArticommApp extends StatelessWidget {
+class ArticommApp extends StatefulWidget {
   final String initialRoute;
+  final ClerkAccount? clerkAccount;
+  final Widget clerkLogin;
+  final Iterable<LocalizationsDelegate<dynamic>> localizationsDelegates;
+  final ApiService? api;
 
-  const ArticommApp({super.key, this.initialRoute = '/splash'});
+  const ArticommApp({
+    super.key,
+    this.initialRoute = '/login',
+    this.clerkAccount,
+    required this.clerkLogin,
+    this.localizationsDelegates = const [],
+    this.api,
+  });
+
+  @override
+  State<ArticommApp> createState() => _ArticommAppState();
+}
+
+class _ArticommAppState extends State<ArticommApp> {
+  ClerkAccount? get clerkAccount => widget.clerkAccount;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncClerkWorkspace();
+  }
+
+  @override
+  void didUpdateWidget(ArticommApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.clerkAccount?.id != clerkAccount?.id) {
+      _syncClerkWorkspace();
+    }
+  }
+
+  void _syncClerkWorkspace() {
+    final account = clerkAccount;
+    final repo = WorkspaceRepository.instance;
+    repo.setClerkWorkspaceOwner(account?.id);
+    if (account == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && clerkAccount?.id == account.id) {
+        repo.loadLibrary(widget.api ?? ApiService(getToken: account.getToken));
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      key: ValueKey(clerkAccount?.id),
       title: 'Articomm — Telecom Literature Mining',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      initialRoute: initialRoute,
+      localizationsDelegates: widget.localizationsDelegates,
+      initialRoute: widget.initialRoute,
       onGenerateInitialRoutes: _onGenerateInitialRoutes,
       onGenerateRoute: _onGenerateRoute,
-      onUnknownRoute: (settings) => MaterialPageRoute(
-        settings: settings,
-        builder: (_) => const HomeDashboardScreen(),
-      ),
     );
   }
 
-  static List<Route<dynamic>> _onGenerateInitialRoutes(String initialRouteName) {
-    final normalized = (initialRouteName.isEmpty || initialRouteName == '/')
-        ? '/splash'
-        : initialRouteName;
-    return [_onGenerateRoute(RouteSettings(name: normalized))];
+  List<Route<dynamic>> _onGenerateInitialRoutes(String initialRouteName) {
+    return [_onGenerateRoute(const RouteSettings(name: '/home'))];
   }
 
-  static Route<dynamic> _onGenerateRoute(RouteSettings settings) {
+  Route<dynamic> _onGenerateRoute(RouteSettings settings) {
+    final account = clerkAccount;
+    if (account == null) {
+      return MaterialPageRoute(
+        settings: const RouteSettings(name: '/login'),
+        builder: (_) => widget.clerkLogin,
+      );
+    }
+    final api = widget.api ?? ApiService(getToken: account.getToken);
     switch (settings.name) {
-      case '/':
-      case '/splash':
-        return MaterialPageRoute(
-          settings: settings,
-          builder: (_) => const SplashScreen(),
-        );
-      case '/login':
-        return MaterialPageRoute(
-          settings: settings,
-          builder: (_) => const LoginScreen(),
-        );
-      case '/register':
-        return MaterialPageRoute(
-          settings: settings,
-          builder: (_) => const RegisterScreen(),
-        );
-      case '/otp':
-        final args = settings.arguments;
-        final otpArgs = args is OtpRouteArgs
-            ? args
-            : const OtpRouteArgs(
-                name: 'Researcher',
-                email: 'researcher@telecom-lab.ac.id',
-                password: 'demo-password',
-                affiliation: 'Wireless & RF Systems Lab',
-                isDemoOtp: true,
-              );
-        return MaterialPageRoute(
-          settings: settings,
-          builder: (_) => OtpVerificationScreen.fromArgs(otpArgs),
-        );
-      case '/home':
-        final initialTab = settings.arguments is int ? settings.arguments as int : 0;
-        return MaterialPageRoute(
-          settings: settings,
-          builder: (_) => HomeDashboardScreen(initialTab: initialTab),
-        );
       case '/upload':
         return MaterialPageRoute(
           settings: settings,
-          builder: (_) => const UploadJournalScreen(),
+          builder: (_) => UploadJournalScreen(api: api),
         );
       case '/analysis-result':
         final arg = settings.arguments;
-        final result = arg is AnalysisResultModel
-            ? arg
-            : WorkspaceRepository.instance.fallbackResult;
+        if (arg is! AnalysisResultModel) {
+          return _onGenerateRoute(const RouteSettings(name: '/upload'));
+        }
         return MaterialPageRoute(
           settings: settings,
-          builder: (_) => AnalysisResultScreen(result: result),
+          builder: (_) => AnalysisResultScreen(result: arg, api: api),
         );
+      case '/home':
       default:
+        final initialTab = settings.name == '/home' && settings.arguments is int
+            ? settings.arguments as int
+            : 0;
         return MaterialPageRoute(
-          settings: settings,
-          builder: (_) => const SplashScreen(),
+          settings: const RouteSettings(name: '/home'),
+          builder: (_) => HomeDashboardScreen(
+            initialTab: initialTab,
+            clerkAccount: account,
+            api: api,
+          ),
         );
     }
   }

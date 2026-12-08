@@ -10,6 +10,8 @@ import urllib.parse
 import urllib.request
 from typing import Dict, List, Optional, Tuple
 
+from .gemini_service import AIError, EMBEDDING_MODEL, embed_articles
+
 logger = logging.getLogger("articomm.recommendations")
 
 _STOPWORDS = {
@@ -114,15 +116,14 @@ def fetch_openalex_candidates(
     params = {
         "search": query,
         "per-page": str(limit),
-        "select": "id,doi,title,publication_year,primary_location,best_oa_location,open_access,abstract_inverted_index",
+        "select": "id,doi,title,publication_year,primary_location,best_oa_location,open_access,abstract_inverted_index,authorships",
     }
-    mailto = (os.getenv("OPENALEX_MAILTO") or "").strip()
-    if mailto:
-        params["mailto"] = mailto
-
     url = f"https://api.openalex.org/works?{urllib.parse.urlencode(params)}"
-    ua = f"ArticommResearchApp/1.0 ({mailto or 'mailto:articomm@research.local'})"
-    req = urllib.request.Request(url, headers={"User-Agent": ua})
+    headers = {"User-Agent": "ArticommResearchApp/1.0"}
+    api_key = (os.getenv("OPENALEX_API_KEY") or "").strip()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(url, headers=headers)
 
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -138,16 +139,13 @@ def fetch_openalex_candidates(
             primary_loc = item.get("primary_location") or {}
             open_access = item.get("open_access") or {}
 
-            oa_pdf = (
-                best_oa.get("pdf_url")
-                or primary_loc.get("pdf_url")
-                or (open_access.get("oa_url") if open_access.get("is_oa") else None)
-            )
+            oa_pdf = best_oa.get("pdf_url") or primary_loc.get("pdf_url")
             norm_doi = normalize_doi(item.get("doi"))
             doi_url = f"https://doi.org/{norm_doi}" if norm_doi else None
             landing = (
                 primary_loc.get("landing_page_url")
                 or best_oa.get("landing_page_url")
+                or (open_access.get("oa_url") if open_access.get("is_oa") else None)
                 or item.get("id")
             )
 
@@ -164,6 +162,10 @@ def fetch_openalex_candidates(
                     "abstract": abstract_text,
                     "doi": norm_doi,
                     "year": item.get("publication_year"),
+                    "authors": [
+                        name for authorship in (item.get("authorships") or [])
+                        if (name := (authorship.get("author") or {}).get("display_name"))
+                    ],
                     "link_type": best_link[0],
                     "url": best_link[1],
                     "provider": "openalex",
@@ -187,7 +189,7 @@ def fetch_semantic_scholar_candidates(
     params = {
         "query": query,
         "limit": str(limit),
-        "fields": "title,year,externalIds,url,openAccessPdf,abstract,venue",
+        "fields": "title,year,externalIds,url,openAccessPdf,abstract,venue,authors",
     }
     url = f"https://api.semanticscholar.org/graph/v1/paper/search?{urllib.parse.urlencode(params)}"
     headers = {"User-Agent": "ArticommResearchApp/1.0"}
@@ -226,6 +228,8 @@ def fetch_semantic_scholar_candidates(
                         "abstract": (item.get("abstract") or "").strip(),
                         "doi": norm_doi,
                         "year": item.get("year"),
+                        "authors": [author["name"] for author in (item.get("authors") or [])
+                                    if author.get("name")],
                         "link_type": best_link[0],
                         "url": best_link[1],
                         "provider": "semantic_scholar",
@@ -235,7 +239,7 @@ def fetch_semantic_scholar_candidates(
         except urllib.error.HTTPError as e:
             if e.code == 429:
                 last_status = "rate_limited"
-                last_err = "HTTP 429: Semantic Scholar shared rate limit exceeded"
+                last_err = "HTTP 429: Semantic Scholar rate limit exceeded"
                 if attempt == 0:
                     time.sleep(1.2)
                     continue
@@ -251,36 +255,10 @@ def fetch_semantic_scholar_candidates(
     return [], last_status, last_err
 
 
-def _compute_similarity(
-    source_title: str,
-    source_abstract: str,
-    cand_title: str,
-    cand_abstract: str,
-) -> float:
-    src_title_tokens = _tokenize(source_title)
-    cand_title_tokens = _tokenize(cand_title)
-    src_all_tokens = src_title_tokens * 2 + _tokenize(source_abstract)
-    cand_all_tokens = cand_title_tokens * 2 + _tokenize(cand_abstract)
-
-    if not src_all_tokens or not cand_all_tokens:
-        return 0.0
-
-    src_counts: Dict[str, int] = {}
-    for tok in src_all_tokens:
-        src_counts[tok] = src_counts.get(tok, 0) + 1
-
-    cand_counts: Dict[str, int] = {}
-    for tok in cand_all_tokens:
-        cand_counts[tok] = cand_counts.get(tok, 0) + 1
-
-    dot = sum(src_counts[t] * cand_counts.get(t, 0) for t in src_counts)
-    norm_src = math.sqrt(sum(v * v for v in src_counts.values()))
-    norm_cand = math.sqrt(sum(v * v for v in cand_counts.values()))
-    cosine = (dot / (norm_src * norm_cand)) if (norm_src > 0 and norm_cand > 0) else 0.0
-
-    title_jaccard = _jaccard(src_title_tokens, cand_title_tokens)
-    blended = 0.65 * cosine + 0.35 * title_jaccard
-    return round(min(max(blended, 0.0), 0.999), 4)
+def _article_text(title: str, abstract: Optional[str]) -> str:
+    text = "\n".join(part.strip() for part in (title, abstract or "") if part.strip())
+    # Keep the input comfortably within the text embedding model's token budget.
+    return text.encode("utf-8")[:4000].decode("utf-8", errors="ignore")
 
 
 def _is_source_article(
@@ -306,19 +284,12 @@ def _is_source_article(
     return False
 
 
-def rank_and_merge_candidates(
-    source_title: str,
-    source_abstract: Optional[str],
-    candidates: List[dict],
-    source_doi: Optional[str] = None,
-    max_results: int = 5,
+def _merge_candidates(
+    source_title: str, candidates: List[dict], source_doi: Optional[str]
 ) -> List[dict]:
-    """Exclude source paper, deduplicate across providers, sort by similarity, cap at 5."""
-    cap = max(1, min(max_results, 5))
     src_title_norm = normalize_title(source_title)
     src_title_tokens = _tokenize(source_title)
     src_doi_norm = normalize_doi(source_doi)
-    src_abs = (source_abstract or "").strip()
 
     deduped: List[dict] = []
     doi_index: Dict[str, int] = {}
@@ -345,9 +316,11 @@ def rank_and_merge_candidates(
                 prev["url"] = cand["url"]
             if len(cand.get("abstract") or "") > len(prev.get("abstract") or ""):
                 prev["abstract"] = cand["abstract"]
+            title_index[norm_t] = existing_idx
+            if norm_d:
+                doi_index[norm_d] = existing_idx
             if not prev.get("doi") and norm_d:
                 prev["doi"] = norm_d
-                doi_index[norm_d] = existing_idx
             if prev.get("provider") != cand.get("provider"):
                 prev["provider"] = f"{prev['provider']}+{cand['provider']}"
             continue
@@ -360,29 +333,41 @@ def rank_and_merge_candidates(
         if norm_d:
             doi_index[norm_d] = idx
 
-    scored: List[dict] = []
-    for entry in deduped:
-        sim = _compute_similarity(
-            source_title or src_abs[:120],
-            src_abs,
-            entry.get("title", ""),
-            entry.get("abstract", ""),
-        )
-        scored.append(
-            {
-                "title": entry["title"],
-                "url": entry["url"],
-                "link_type": entry["link_type"],
-                "provider": entry["provider"],
-                "similarity_score": sim,
-            }
-        )
+    return deduped
 
+
+def rank_and_merge_candidates(
+    source_title: str,
+    source_abstract: Optional[str],
+    candidates: List[dict],
+    source_doi: Optional[str] = None,
+    max_results: int = 5,
+) -> tuple[List[dict], int]:
+    deduped = _merge_candidates(source_title, candidates, source_doi)
+    if not deduped:
+        return [], 0
+    texts = [_article_text(source_title, source_abstract)]
+    texts.extend(_article_text(item["title"], item.get("abstract")) for item in deduped)
+    vectors, embedded_count = embed_articles(texts)
+    source = vectors[0]
+    scored = []
+    for entry, vector in zip(deduped, vectors[1:], strict=True):
+        # Vectors are L2 normalized by embed_articles, so their dot product is cosine.
+        cosine = math.fsum(a * b for a, b in zip(source, vector, strict=True))
+        scored.append({
+            "title": entry["title"],
+            "url": entry["url"],
+            "link_type": entry["link_type"],
+            "provider": entry["provider"],
+            "year": entry.get("year"),
+            "authors": entry.get("authors") or [],
+            "similarity_score": max(-1.0, min(1.0, cosine)),
+        })
     scored.sort(
-        key=lambda x: (x["similarity_score"], _LINK_PRIORITY.get(x["link_type"], 0)),
+        key=lambda item: (item["similarity_score"], _LINK_PRIORITY[item["link_type"]]),
         reverse=True,
     )
-    return scored[:cap]
+    return scored[:max(1, min(max_results, 5))], embedded_count
 
 
 async def get_similar_articles(
@@ -392,7 +377,10 @@ async def get_similar_articles(
     max_results: int = 5,
 ) -> dict:
     """Query OpenAlex & Semantic Scholar in parallel with partial-failure resilience."""
+    start = time.monotonic()
     query = _build_search_query(title, abstract)
+    if not query:
+        raise AIError(400, "Judul atau abstrak tidak memuat kata yang dapat dicari.")
 
     (oa_items, oa_status, oa_err), (s2_items, s2_status, s2_err) = await asyncio.gather(
         asyncio.to_thread(fetch_openalex_candidates, query),
@@ -411,7 +399,13 @@ async def get_similar_articles(
         errors["semantic_scholar"] = s2_err
         logger.warning("Semantic Scholar lookup issue: %s", s2_err)
 
-    merged = rank_and_merge_candidates(
+    if oa_status != "ok" and s2_status != "ok":
+        if oa_status == "rate_limited" or s2_status == "rate_limited":
+            raise AIError(429, "Sumber artikel sedang dibatasi (HTTP 429). Coba lagi nanti.", 30)
+        raise AIError(502, "OpenAlex dan Semantic Scholar tidak dapat dihubungi.")
+
+    merged, embedded_count = await asyncio.to_thread(
+        rank_and_merge_candidates,
         source_title=title,
         source_abstract=abstract,
         candidates=[*oa_items, *s2_items],
@@ -419,16 +413,18 @@ async def get_similar_articles(
         max_results=max_results,
     )
 
-    partial_failure = bool(errors) and (oa_status == "ok" or s2_status == "ok")
+    partial_failure = bool(errors)
     logger.info(
-        "Recommendations query='%s' status=%s count=%d ranked=%s",
-        query,
+        "Recommendations status=%s count=%d ranked=%s",
         sources_status,
         len(merged),
         [(m["provider"], m["link_type"], m["similarity_score"]) for m in merged],
     )
 
     return {
+        "embedding_model": EMBEDDING_MODEL,
+        "processing_time_sec": round(time.monotonic() - start, 3),
+        "embedded_texts": embedded_count,
         "recommendations": merged,
         "partial_failure": partial_failure,
         "sources_status": sources_status,

@@ -1,4 +1,4 @@
-package com.example.articomm
+package com.articomm.app
 
 import android.content.Intent
 import android.net.Uri

@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 
 /// Configuration boundary for Clerk authentication (`clerk_flutter`).
 ///
@@ -8,9 +9,9 @@ class ClerkConfig {
   static const String publishableKey =
       String.fromEnvironment('CLERK_PUBLISHABLE_KEY');
 
-  static bool get isConfigured => publishableKey.trim().startsWith('pk_');
+  static bool get isConfigured => RegExp(r'^pk_(test|live)_[A-Za-z0-9+/=]+$')
+      .hasMatch(publishableKey.trim());
 
-  /// Ready-to-use `clerk_flutter` native UI targets Android first; Web requires
-  /// CORS / allowed-origin setup on Clerk Dashboard and a non-`dart:io` persistor.
-  static bool get supportsNativeReadyUi => !kIsWeb;
+  static bool get isSupported =>
+      kIsWeb || defaultTargetPlatform == TargetPlatform.android;
 }

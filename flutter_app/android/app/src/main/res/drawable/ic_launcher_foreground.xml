@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Glyph geometry copied from "Articomm logo.svg", scaled into the adaptive-icon safe zone. -->
+    <group
+        android:scaleX="0.34"
+        android:scaleY="0.34"
+        android:translateX="10.48"
+        android:translateY="11.84">
+        <path
+            android:fillColor="#83B6F7"
+            android:pathData="M139,67h26l36,98h-22z"/>
+        <path
+            android:fillColor="#F6F1E7"
+            android:fillType="evenOdd"
+            android:pathData="M55,181 103,67h24l48,114h-25l-10,-25H90l-10,25zM99,134h32l-16,-40z"/>
+    </group>
+</vector>

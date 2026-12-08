@@ -1,11 +1,8 @@
-fastapi==0.115.0
+fastapi==0.165.2
+starlette==1.10.0
 uvicorn==0.30.6
-python-multipart==0.0.12
+python-multipart==0.0.34
 PyMuPDF==1.24.10
 pydantic==2.9.2
 python-dotenv==1.0.1
-# Uncomment saat masuk tahap integrasi model ML penuh:
-# torch
-# transformers
-# sentence-transformers
-# scikit-learn
+PyJWT[crypto]==2.15.1

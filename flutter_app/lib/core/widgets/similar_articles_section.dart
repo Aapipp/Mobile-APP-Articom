@@ -6,20 +6,24 @@ import '../utils/external_link_opener.dart';
 import 'articomm_design.dart';
 
 /// Displays at most 5 clickable similar-article titles fetched asynchronously.
-/// Keeps provider names, similarity scores, and technical error details strictly
-/// in debug team logs (`debugPrint`).
 class SimilarArticlesSection extends StatefulWidget {
   final String title;
   final String? abstractText;
   final String? sourceDoi;
   final bool autoFetch;
+  final ApiService api;
+  final RecommendationBatch? savedBatch;
+  final Future<void> Function(RecommendationBatch)? onFetched;
 
   const SimilarArticlesSection({
     super.key,
     required this.title,
+    required this.api,
     this.abstractText,
     this.sourceDoi,
     this.autoFetch = true,
+    this.savedBatch,
+    this.onFetched,
   });
 
   @override
@@ -27,18 +31,21 @@ class SimilarArticlesSection extends StatefulWidget {
 }
 
 class _SimilarArticlesSectionState extends State<SimilarArticlesSection> {
-  final _api = ApiService();
-
   bool _loading = false;
-  bool _hasError = false;
+  String? _errorMessage;
+  String? _partialNotice;
   bool _hasFetched = false;
   List<RecommendedArticle> _items = const [];
   int _requestToken = 0;
+  RecommendationBatch? _pendingSave;
 
   @override
   void initState() {
     super.initState();
-    if (widget.autoFetch && _hasValidInput) {
+    final saved = widget.savedBatch;
+    if (saved != null) {
+      _showBatch(saved);
+    } else if (widget.autoFetch && _hasValidInput) {
       _loadRecommendations();
     }
   }
@@ -46,12 +53,18 @@ class _SimilarArticlesSectionState extends State<SimilarArticlesSection> {
   @override
   void didUpdateWidget(covariant SimilarArticlesSection oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.autoFetch &&
-        (oldWidget.title != widget.title ||
-            oldWidget.abstractText != widget.abstractText ||
-            oldWidget.sourceDoi != widget.sourceDoi) &&
-        _hasValidInput) {
-      _loadRecommendations();
+    if (oldWidget.title != widget.title ||
+        oldWidget.abstractText != widget.abstractText ||
+        oldWidget.sourceDoi != widget.sourceDoi) {
+      _pendingSave = null;
+      _requestToken++;
+      _loading = false;
+      final saved = widget.savedBatch;
+      if (saved != null) {
+        _showBatch(saved);
+      } else if (widget.autoFetch && _hasValidInput) {
+        _loadRecommendations();
+      }
     }
   }
 
@@ -64,30 +77,52 @@ class _SimilarArticlesSectionState extends State<SimilarArticlesSection> {
     final token = ++_requestToken;
     setState(() {
       _loading = true;
-      _hasError = false;
+      _errorMessage = null;
+      _partialNotice = null;
     });
 
     try {
-      final batch = await _api.fetchRecommendations(
-        title: widget.title,
-        abstractText: widget.abstractText,
-        sourceDoi: widget.sourceDoi,
-      );
+      final batch = _pendingSave ??
+          await widget.api.fetchRecommendations(
+            title: widget.title,
+            abstractText: widget.abstractText,
+            sourceDoi: widget.sourceDoi,
+          );
       if (!mounted || token != _requestToken) return;
-      setState(() {
-        _items = batch.items.take(5).toList();
-        _hasFetched = true;
-        _loading = false;
-      });
-    } catch (e) {
-      debugPrint('[Articomm Team Log] SimilarArticlesSection error: $e');
+      final save = widget.onFetched;
+      if (save != null && (batch.items.isNotEmpty || !batch.partialFailure)) {
+        _pendingSave = batch;
+        await save(batch);
+      }
       if (!mounted || token != _requestToken) return;
-      setState(() {
-        _hasError = true;
-        _hasFetched = true;
-        _loading = false;
-      });
+      _pendingSave = null;
+      setState(() => _showBatch(batch));
+    } catch (error) {
+      if (mounted && token == _requestToken) {
+        setState(() {
+          _errorMessage = error is ApiFailure
+              ? error.message
+              : 'Pencarian artikel mirip gagal. Coba lagi.';
+          _hasFetched = true;
+        });
+      }
+    } finally {
+      if (mounted && token == _requestToken) {
+        setState(() => _loading = false);
+      }
     }
+  }
+
+  void _showBatch(RecommendationBatch batch) {
+    _items = batch.items.take(5).toList();
+    final rateLimited = batch.sourcesStatus.containsValue('rate_limited');
+    _partialNotice = batch.partialFailure
+        ? (rateLimited
+            ? 'Sebagian sumber artikel sedang membatasi permintaan (HTTP 429).'
+            : 'Sebagian sumber artikel sedang tidak tersedia.')
+        : null;
+    _errorMessage = _items.isEmpty ? _partialNotice : null;
+    _hasFetched = true;
   }
 
   Future<void> _handleOpenArticle(RecommendedArticle article) async {
@@ -107,7 +142,19 @@ class _SimilarArticlesSectionState extends State<SimilarArticlesSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionHeader(title: 'Artikel Mirip'),
+        Row(
+          children: [
+            const Expanded(child: SectionHeader(title: 'Artikel Mirip')),
+            if (widget.onFetched != null &&
+                _hasFetched &&
+                _errorMessage == null)
+              IconButton(
+                tooltip: 'Muat ulang Artikel Mirip',
+                onPressed: _loading ? null : _loadRecommendations,
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+          ],
+        ),
         const SizedBox(height: 8),
         if (_loading)
           SurfaceCard(
@@ -137,7 +184,7 @@ class _SimilarArticlesSectionState extends State<SimilarArticlesSection> {
               ],
             ),
           )
-        else if (_hasError)
+        else if (_errorMessage != null)
           SurfaceCard(
             backgroundColor: AppColors.surfaceContainerLowest,
             padding: const EdgeInsets.all(16),
@@ -151,7 +198,7 @@ class _SimilarArticlesSectionState extends State<SimilarArticlesSection> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    'Rekomendasi artikel mirip belum dapat dimuat.',
+                    _errorMessage!,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
@@ -176,6 +223,12 @@ class _SimilarArticlesSectionState extends State<SimilarArticlesSection> {
             padding: EdgeInsets.zero,
             child: Column(
               children: [
+                if (_partialNotice != null)
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(_partialNotice!,
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ),
                 for (int i = 0; i < _items.length; i++) ...[
                   if (i > 0) const Divider(),
                   InkWell(
@@ -202,8 +255,8 @@ class _SimilarArticlesSectionState extends State<SimilarArticlesSection> {
                                   ?.copyWith(
                                     color: AppColors.primary,
                                     decoration: TextDecoration.underline,
-                                    decorationColor:
-                                        AppColors.primary.withValues(alpha: 0.45),
+                                    decorationColor: AppColors.primary
+                                        .withValues(alpha: 0.45),
                                   ),
                             ),
                           ),

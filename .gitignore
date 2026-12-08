@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+GEMINI_API_KEY
 dart_defines*.json
 !dart_defines.example.json
 key.properties

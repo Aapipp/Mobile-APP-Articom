@@ -10,7 +10,9 @@ import '../models/analysis_result_model.dart';
 import '../services/api_service.dart';
 
 class UploadJournalScreen extends StatelessWidget {
-  const UploadJournalScreen({super.key});
+  const UploadJournalScreen({super.key, required this.api});
+
+  final ApiService api;
 
   @override
   Widget build(BuildContext context) {
@@ -19,8 +21,8 @@ class UploadJournalScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('Analyze Manuscript'),
       ),
-      body: const SafeArea(
-        child: UploadJournalBody(),
+      body: SafeArea(
+        child: UploadJournalBody(api: api),
       ),
     );
   }
@@ -28,31 +30,24 @@ class UploadJournalScreen extends StatelessWidget {
 
 /// Reusable upload & NLP pipeline launcher used in both `/upload` route and Dashboard Analyze tab.
 class UploadJournalBody extends StatefulWidget {
-  const UploadJournalBody({super.key});
+  const UploadJournalBody({super.key, required this.api});
+
+  final ApiService api;
 
   @override
   State<UploadJournalBody> createState() => _UploadJournalBodyState();
 }
 
 class _UploadJournalBodyState extends State<UploadJournalBody> {
-  static const List<String> _pipelineSteps = [
-    'Parsing PDF layout, title & abstract sections...',
-    'Classifying telecom domain via SciBERT...',
-    'Extracting research objective, method & metrics...',
-    'Computing SBERT similarity against IEEE / arXiv...',
-  ];
-
   Uint8List? _pdfBytes;
   String? _fileName;
   double? _fileSizeMb;
-  SamplePaperPreset? _selectedPreset;
 
-  bool _deepNlp = true;
   bool _crossRef = true;
   bool _analyzing = false;
-  int _activeStep = 0;
   String? _validationError;
   String? _pipelineError;
+  AnalysisResultModel? _pendingSave;
 
   final _titleQueryCtrl = TextEditingController();
   final _abstractQueryCtrl = TextEditingController();
@@ -101,11 +96,17 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
         return;
       }
 
+      if (!mounted) return;
+      final bytes = picked.bytes;
+      if (bytes == null || bytes.isEmpty) {
+        setState(() => _validationError = 'Isi file PDF tidak dapat dibaca.');
+        return;
+      }
       setState(() {
-        _pdfBytes = picked.bytes ?? Uint8List.fromList('%PDF-1.4'.codeUnits);
+        _pdfBytes = bytes;
+        _pendingSave = null;
         _fileName = picked.name;
-        _fileSizeMb = sizeMb > 0 ? sizeMb : 0.45;
-        _selectedPreset = null;
+        _fileSizeMb = sizeMb;
         if (_titleQueryCtrl.text.trim().isEmpty) {
           _titleQueryCtrl.text = picked.name
               .replaceAll(RegExp(r'\.pdf$', caseSensitive: false), '')
@@ -122,38 +123,24 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
     }
   }
 
-  void _selectSamplePreset(SamplePaperPreset preset) {
-    if (_analyzing) return;
-    setState(() {
-      _selectedPreset = preset;
-      _pdfBytes = null;
-      _fileName = preset.fileName;
-      _fileSizeMb = preset.fileSizeMb;
-      _validationError = null;
-      _pipelineError = null;
-      _titleQueryCtrl.text = preset.template.title;
-      _abstractQueryCtrl.text = preset.template.mainObjective;
-    });
-  }
-
   void _clearSelection() {
     if (_analyzing) return;
     setState(() {
       _pdfBytes = null;
+      _pendingSave = null;
       _fileName = null;
       _fileSizeMb = null;
-      _selectedPreset = null;
       _validationError = null;
       _pipelineError = null;
     });
   }
 
-  Future<void> _runPipeline({bool forceSimulation = false}) async {
-    if (_fileName == null) {
-      setState(() {
-        _validationError =
-            'Pilih file PDF dari perangkat atau gunakan salah satu Sample Paper di bawah.';
-      });
+  Future<void> _runPipeline() async {
+    if (_analyzing) return;
+    final bytes = _pdfBytes;
+    final name = _fileName;
+    if (bytes == null || name == null) {
+      setState(() => _validationError = 'Pilih file PDF dari perangkat.');
       return;
     }
 
@@ -161,72 +148,28 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
       _validationError = null;
       _pipelineError = null;
       _analyzing = true;
-      _activeStep = 0;
     });
 
     try {
-      AnalysisResultModel? finalResult;
-      bool usedSimulation = false;
-
-      if (!forceSimulation && _pdfBytes != null && _selectedPreset == null) {
-        // Attempt real FastAPI backend upload first
-        setState(() => _activeStep = 1);
-        try {
-          finalResult = await ApiService().analyzeJournal(
-            pdfBytes: _pdfBytes!,
-            fileName: _fileName!,
-            deepNlpExtraction: _deepNlp,
+      final result = _pendingSave ??
+          await widget.api.analyzeJournal(
+            pdfBytes: bytes,
+            fileName: name,
             crossReference: _crossRef,
           );
-        } catch (apiErr) {
-          if (!WorkspaceRepository.instance.offlinePipelineFallback) {
-            rethrow;
-          }
-          usedSimulation = true;
-        }
-      } else {
-        usedSimulation = true;
-      }
-
-      if (finalResult == null) {
-        // Run realistic staged progress for sample/simulated mode
-        for (int step = 0; step < _pipelineSteps.length; step++) {
-          if (!mounted) return;
-          setState(() => _activeStep = step);
-          await Future<void>.delayed(const Duration(milliseconds: 280));
-        }
-        finalResult = WorkspaceRepository.instance.buildSyntheticResult(
-          fileName: _fileName!,
-          fileSizeMb: _fileSizeMb ?? 2.4,
-          deepNlp: _deepNlp,
-          crossRef: _crossRef,
-          preset: _selectedPreset,
-        );
-      }
-
-      WorkspaceRepository.instance.addAnalyzedDocument(finalResult);
       if (!mounted) return;
-
-      if (usedSimulation && _selectedPreset == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Backend FastAPI offline — hasil dianalisis menggunakan pipeline simulasi lokal.',
-            ),
-          ),
-        );
-      }
-
-      Navigator.pushNamed(
-        context,
-        '/analysis-result',
-        arguments: finalResult,
-      );
-    } catch (e) {
+      _pendingSave = result;
+      final saved =
+          await WorkspaceRepository.instance.saveAnalysis(widget.api, result);
+      if (!mounted) return;
+      _pendingSave = null;
+      Navigator.pushNamed(context, '/analysis-result', arguments: saved);
+    } catch (error) {
       if (!mounted) return;
       setState(() {
-        _pipelineError =
-            'Tidak dapat menghubungi endpoint FastAPI. Nyalakan server backend atau jalankan simulasi lokal.';
+        _pipelineError = error is ApiFailure
+            ? error.message
+            : 'Analisis PDF gagal. Coba lagi.';
       });
     } finally {
       if (mounted) setState(() => _analyzing = false);
@@ -266,12 +209,25 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
 
             if (_pipelineError != null) ...[
               InlineBanner(
-                title: 'Koneksi Pipeline FastAPI Terputus',
+                title: _pendingSave == null
+                    ? 'Analisis PDF gagal'
+                    : 'Resume belum tersimpan di Library',
                 message: _pipelineError!,
                 tone: BadgeTone.warning,
-                actionLabel: 'Jalankan Simulasi Lokal',
-                onAction: () => _runPipeline(forceSimulation: true),
+                actionLabel: 'Coba Lagi',
+                onAction: _runPipeline,
               ),
+              if (_pendingSave != null)
+                TextButton(
+                  onPressed: _analyzing
+                      ? null
+                      : () => Navigator.pushNamed(
+                            context,
+                            '/analysis-result',
+                            arguments: _pendingSave,
+                          ),
+                  child: const Text('Lihat Resume'),
+                ),
               const SizedBox(height: 14),
             ],
 
@@ -281,7 +237,8 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
               backgroundColor: hasFile
                   ? AppColors.surfaceContainerLowest
                   : AppColors.surfaceContainerLow,
-              borderColor: hasFile ? AppColors.primary : AppColors.outlineVariant,
+              borderColor:
+                  hasFile ? AppColors.primary : AppColors.outlineVariant,
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 26),
               child: Column(
                 children: [
@@ -328,7 +285,8 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
                       ElevatedButton.icon(
                         onPressed: _analyzing ? null : _pickPdf,
                         icon: const Icon(Icons.folder_open_rounded, size: 18),
-                        label: Text(hasFile ? 'Replace PDF File' : 'Browse Local PDF'),
+                        label: Text(
+                            hasFile ? 'Replace PDF File' : 'Browse Local PDF'),
                       ),
                       if (hasFile)
                         OutlinedButton.icon(
@@ -343,73 +301,6 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
             ),
 
             const SizedBox(height: 16),
-
-            // Quick Sample Corpus Loader (ensures 1-tap testing on Chrome / Emulator)
-            SurfaceCard(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Or test immediately with a sample manuscript',
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                      ),
-                      const StatusBadge(
-                        label: 'Instant Demo',
-                        tone: BadgeTone.primary,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Pick a pre-loaded telecommunications paper if you do not have a PDF file handy.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: WorkspaceRepository.samplePresets.map((preset) {
-                      final isSelected = _selectedPreset?.id == preset.id;
-                      return ChoiceChip(
-                        avatar: Icon(
-                          Icons.description_outlined,
-                          size: 16,
-                          color: isSelected
-                              ? AppColors.primary
-                              : AppColors.onSurfaceVariant,
-                        ),
-                        label: Text(preset.shortLabel),
-                        selected: isSelected,
-                        selectedColor: AppColors.primaryFixed,
-                        backgroundColor: AppColors.surfaceContainerLow,
-                        labelStyle: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight:
-                              isSelected ? FontWeight.w600 : FontWeight.w500,
-                          color: isSelected
-                              ? AppColors.primary
-                              : AppColors.onSurface,
-                        ),
-                        side: BorderSide(
-                          color: isSelected
-                              ? AppColors.primary
-                              : AppColors.outlineVariant,
-                        ),
-                        onSelected: _analyzing
-                            ? null
-                            : (_) => _selectSamplePreset(preset),
-                      );
-                    }).toList(),
-                  ),
-                ],
-              ),
-            ),
 
             // Selected Document Summary Card
             if (hasFile) ...[
@@ -447,14 +338,14 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${(_fileSizeMb ?? 0).toStringAsFixed(2)} MB • ${_selectedPreset != null ? "Sample Corpus Preset" : "Local PDF Upload"}',
+                            '${_fileSizeMb!.toStringAsFixed(2)} MB',
                             style: AppTheme.monoStyle(fontSize: 11.5),
                           ),
                         ],
                       ),
                     ),
                     const StatusBadge(
-                      label: 'Verified PDF',
+                      label: 'PDF terpilih',
                       tone: BadgeTone.success,
                       icon: Icons.check_circle_outline_rounded,
                     ),
@@ -465,8 +356,7 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
 
             const SizedBox(height: 22),
             const SectionHeader(
-              title: 'Pipeline Stages',
-              trailingText: '3 modules',
+              title: 'Analisis dan rekomendasi',
             ),
             const SizedBox(height: 8),
 
@@ -485,7 +375,7 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
                       color: AppColors.primary,
                     ),
                     title: Text(
-                      'SciBERT Domain & Topic Classification',
+                      'Klasifikasi topik dengan Gemini',
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                     subtitle: Text(
@@ -498,27 +388,12 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
                     ),
                   ),
                   const Divider(),
-                  SwitchListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 2,
-                    ),
-                    secondary: const Icon(
-                      Icons.account_tree_outlined,
-                      color: AppColors.primary,
-                    ),
-                    title: Text(
-                      'Deep NLP Entity & Methodology Extraction',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
+                  const ListTile(
+                    leading: Icon(Icons.account_tree_outlined,
+                        color: AppColors.primary),
+                    title: Text('Resume artikel 8 bagian'),
                     subtitle: Text(
-                      'Extracts main objective, algorithm, testbed/dataset, and evaluation metrics.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    value: _deepNlp,
-                    onChanged: _analyzing
-                        ? null
-                        : (v) => setState(() => _deepNlp = v),
+                        'Teks PDF dikirim ke Gemini untuk membuat resume.'),
                   ),
                   const Divider(),
                   SwitchListTile(
@@ -531,15 +406,15 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
                       color: AppColors.primary,
                     ),
                     title: Text(
-                      'SBERT Semantic Similarity Cross-Reference',
+                      'Artikel mirip dengan Gemini Embedding',
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                     subtitle: Text(
-                      'Computes cosine similarity against indexed IEEE Xplore, arXiv RF, and S2ORC papers.',
+                      'Urutkan hingga lima artikel dari OpenAlex dan Semantic Scholar.',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     value: _crossRef,
-                    onChanged: _analyzing
+                    onChanged: _analyzing || _pendingSave != null
                         ? null
                         : (v) => setState(() => _crossRef = v),
                   ),
@@ -565,16 +440,8 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            _pipelineSteps[_activeStep],
+                            'Gemini sedang menganalisis teks PDF…',
                             style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                        ),
-                        Text(
-                          '${_activeStep + 1}/${_pipelineSteps.length}',
-                          style: AppTheme.monoStyle(
-                            fontSize: 12,
-                            color: AppColors.primary,
-                            fontWeight: FontWeight.w700,
                           ),
                         ),
                       ],
@@ -582,8 +449,7 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
                     const SizedBox(height: 12),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(999),
-                      child: LinearProgressIndicator(
-                        value: (_activeStep + 1) / _pipelineSteps.length,
+                      child: const LinearProgressIndicator(
                         minHeight: 6,
                         backgroundColor: AppColors.surfaceContainerHighest,
                         color: AppColors.primary,
@@ -611,9 +477,7 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
                       )
                     : const Icon(Icons.auto_awesome_rounded, size: 19),
                 label: Text(
-                  _analyzing
-                      ? 'Running Text Mining Pipeline...'
-                      : 'Run Text Mining Pipeline',
+                  _analyzing ? 'Menganalisis PDF…' : 'Analisis PDF',
                 ),
               ),
             ),
@@ -677,6 +541,7 @@ class _UploadJournalBodyState extends State<UploadJournalBody> {
             if (_liveSearchTitle != null || _liveSearchAbstract != null) ...[
               const SizedBox(height: 16),
               SimilarArticlesSection(
+                api: widget.api,
                 title: _liveSearchTitle ?? '',
                 abstractText: _liveSearchAbstract,
               ),

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -21,6 +22,27 @@ from app.services.recommendation_service import (  # noqa: E402
 
 
 class RecommendationPipelineTests(unittest.TestCase):
+    def test_openalex_key_and_non_pdf_open_access_link(self):
+        oa_page = "https://repository.example.org/article/beamforming"
+        with patch.dict(os.environ, {"OPENALEX_API_KEY": "fixture-key"}), patch(
+            "app.services.recommendation_service.urllib.request.urlopen"
+        ) as fetch:
+            fetch.return_value.__enter__.return_value.read.return_value = (
+                json.dumps({
+                    "results": [{
+                        "title": "Hybrid beamforming",
+                        "open_access": {"is_oa": True, "oa_url": oa_page},
+                    }],
+                }).encode()
+            )
+            items, status, error = fetch_openalex_candidates("beamforming")
+
+        request = fetch.call_args.args[0]
+        self.assertEqual(request.get_header("Authorization"), "Bearer fixture-key")
+        self.assertNotIn("fixture-key", request.full_url)
+        self.assertEqual((status, error), ("ok", None))
+        self.assertEqual((items[0]["link_type"], items[0]["url"]), ("article_page", oa_page))
+
     def test_link_priority_order(self):
         self.assertEqual(
             resolve_best_link(
@@ -116,14 +138,23 @@ class RecommendationPipelineTests(unittest.TestCase):
             },
         ]
 
-        ranked = rank_and_merge_candidates(
-            source_title=source_title,
-            source_abstract="Wideband hybrid beamforming and precoding for 6G sub-THz massive MIMO.",
-            candidates=candidates,
-            source_doi="10.1109/JSAC.2025.001",
-            max_results=5,
-        )
+        with patch(
+            "app.services.recommendation_service.embed_articles",
+            return_value=([[1.0, 0.0]] + [[1.0, 0.0]] * 5 + [[-1.0, 0.0]], 7),
+        ) as embed:
+            ranked, embedded = rank_and_merge_candidates(
+                source_title=source_title,
+                source_abstract="Original abstract used for ranking.",
+                candidates=candidates,
+                source_doi="10.1109/JSAC.2025.001",
+                max_results=5,
+            )
 
+        self.assertEqual(embedded, 7)
+        texts = embed.call_args.args[0]
+        self.assertEqual(texts[0], f"{source_title}\nOriginal abstract used for ranking.")
+        self.assertIn("with hybrid beamforming.", texts[1])
+        self.assertNotIn("Survey on LoRaWAN Spreading Factor Allocation", [item["title"] for item in ranked])
         self.assertEqual(len(ranked), 5)
         titles = [item["title"] for item in ranked]
         self.assertNotIn(source_title, titles)
@@ -151,6 +182,9 @@ class RecommendationPipelineTests(unittest.TestCase):
         ), patch(
             "app.services.recommendation_service.fetch_semantic_scholar_candidates",
             return_value=([], "rate_limited", "HTTP 429: rate limit"),
+        ), patch(
+            "app.services.recommendation_service.embed_articles",
+            return_value=([[1.0, 0.0], [0.6, 0.8]], 2),
         ):
             body = asyncio.run(
                 recommend_similar_articles(
@@ -164,6 +198,8 @@ class RecommendationPipelineTests(unittest.TestCase):
         self.assertEqual(body["sources_status"]["openalex"], "ok")
         self.assertEqual(body["sources_status"]["semantic_scholar"], "rate_limited")
         self.assertEqual(len(body["recommendations"]), 1)
+        self.assertAlmostEqual(body["recommendations"][0]["similarity_score"], 0.6)
+        self.assertEqual(body["embedded_texts"], 2)
         self.assertEqual(
             body["recommendations"][0]["url"],
             "https://arxiv.org/pdf/2405.00001.pdf",

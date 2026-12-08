@@ -1,11 +1,11 @@
 {
-    "name": "articomm",
-    "short_name": "articomm",
+    "name": "Articomm",
+    "short_name": "Articomm",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F8FAFF",
+    "theme_color": "#122B51",
+    "description": "AI-Powered Academic Research Assistant",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -1,12 +1,14 @@
 # Audit & PRD Revisi Articomm
 
+> Audit dan rencana di bawah merekam keadaan awal pada 8 Desember 2026. Keputusan implementasi aktif memakai Gemini API cloud. Lihat [PRD aktif](PRD.md) dan [arsitektur serta panduan QA](ARSITEKTUR_AI.md).
+
 **Tanggal Audit & Perencanaan:** 8 Desember 2026  
 **Ruang Lingkup:** Audit menyeluruh repositori **Articomm** (`articomm/flutter_app` dan `articomm/backend_fastapi`), inventaris agent/skill/workflow yang tersedia di lingkungan pengguna, serta PRD revisi dan rencana eksekusi menjelang demo Android (deadline besok).  
 **Catatan Kepatuhan:** Dokumen ini disusun pada tahap audit & perencanaan tanpa mengubah source code aplikasi, memasang dependency baru, atau memindahkan file/agent.
 
 ---
 
-## 1. Audit Repositori Articomm
+## 1. Audit Repositori Articomm (Arsip)
 
 ### 1.1 Status Git, Branch, & Kondisi Working Tree
 * **Status Git:** Folder root workspace (`articomm_project/`) maupun folder proyek (`articomm/`) **bukan repositori Git** (`git status` / `git branch` mengembalikan `fatal: not a git repository`). Karena itu, belum terdapat branch kerja, riwayat commit, maupun pelacakan diff untuk source code Flutter dan FastAPI Articomm.
@@ -67,26 +69,26 @@ Pemeriksaan dijalankan tanpa mengubah kode atau menginstal dependency:
 ## 2. Inventaris Agent, Skill, Workflow, & Instruksi yang Tersedia
 
 ### 2.1 Inventaris Agent & Skill yang Ditemukan
-Pemeriksaan mencakup workspace `articomm_project/`, `C:\Users\AHMAD\agent-hub\`, `C:\Users\AHMAD\.agents\`, `C:\Users\AHMAD\.gemini\config\`, `C:\Users\AHMAD\.codex\`, `C:\Users\AHMAD\.config\opencode\`, `C:\Users\AHMAD\.claude\`, `C:\Users\AHMAD\.hermes\`, dan `D:\AHMAD\agent-hub-tools\`.
+Pemeriksaan mencakup workspace `articomm_project/`, `C:\Users\AHMAD\agent-hub`, `C:\Users\AHMAD\.agents`, `C:\Users\AHMAD\.gemini\config`, `C:\Users\AHMAD\.codex`, `C:\Users\AHMAD\.config\opencode`, `C:\Users\AHMAD\.claude`, `C:\Users\AHMAD\.hermes`, dan `D:\AHMAD\agent-hub-tools`.
 
 | Nama / Ekosistem | Lokasi Terdeteksi | Fungsi Utama | Cara Mengaktifkan / Memakai | Tugas Articomm yang Bisa Dibantu |
 | :--- | :--- | :--- | :--- | :--- |
-| **Antigravity Skill Koleksi Pusat (47 Skill)** | `C:\Users\AHMAD\.agents\skills\` (tertaut via junction ke `C:\Users\AHMAD\.gemini\config\skills\`), diatur oleh `C:\Users\AHMAD\agent-hub\AGENTS.md` | Koleksi skill lintas-domain (Flutter, Android, API design, debugging, TDD, PDF, review) | Otomatis terbaca oleh Antigravity IDE / Codex CLI saat task cocok; cukup sebut nama skill (mis. `flutter-development`, `api-and-interface-design`) | Pengembangan Flutter & Android, desain kontrak REST API `/resume` & `/recommendations`, debugging error APK, dan review kode |
-| **Plugin Terpasang Antigravity** (`android-cli-plugin`, `firebase`, `modern-web-guidance-plugin`) | `C:\Users\AHMAD\.gemini\config\plugins\` | Tooling CLI Android Device Hub / emulator / Compose / Firebase | Aktif otomatis di Antigravity IDE; gunakan `android-cli` / `android-device-hub` saat menguji emulator atau perangkat Android | Mengecek emulator/HP Android, logcat, screenshot UI Android, dan build verification |
+| **Antigravity Skill Koleksi Pusat (47 Skill)** | `C:\Users\AHMAD\.agents\skills` (tertaut via junction ke `C:\Users\AHMAD\.gemini\config\skills`), diatur oleh `C:\Users\AHMAD\agent-hub\AGENTS.md` | Koleksi skill lintas-domain (Flutter, Android, API design, debugging, TDD, PDF, review) | Otomatis terbaca oleh Antigravity IDE / Codex CLI saat task cocok; cukup sebut nama skill (mis. `flutter-development`, `api-and-interface-design`) | Pengembangan Flutter & Android, desain kontrak REST API `/resume` & `/recommendations`, debugging error APK, dan review kode |
+| **Plugin Terpasang Antigravity** (`android-cli-plugin`, `firebase`, `modern-web-guidance-plugin`) | `C:\Users\AHMAD\.gemini\config\plugins` | Tooling CLI Android Device Hub / emulator / Compose / Firebase | Aktif otomatis di Antigravity IDE; gunakan `android-cli` / `android-device-hub` saat menguji emulator atau perangkat Android | Mengecek emulator/HP Android, logcat, screenshot UI Android, dan build verification |
 | **Impeccable (Skill + 5 Sub-Agent)** | `impeccable/.agent/skills/impeccable/SKILL.md` dan `impeccable/.claude/agents/` (`impeccable-finish-reviewer`, `impeccable-documenter`, `impeccable-asset-producer`, `impeccable-manual-edit-applier`, `impeccable-motion-reviewer`) | Audit UX/UI, polish layout, hirarki tipografi, konsistensi warna, dan hardening state UI | Rujuk langsung path `impeccable/.agent/skills/impeccable/SKILL.md` (atau panggil `/impeccable polish` / `/impeccable harden` bila command tersedia) | Memoles layar Home yang bersih, 1 Card Resume yang mudah dibaca, state loading/error rekomendasi, dan halaman Profile/About |
 | **Superpowers (14 Skill Workflow)** | `articomm/flutter_app/superpowers/skills/` (`writing-plans`, `executing-plans`, `test-driven-development`, `systematic-debugging`, `verification-before-completion`, `requesting-code-review`, dll.) | Kerangka disiplin engineering: perencanaan terstruktur, TDD, root-cause debugging, dan verifikasi berbasis bukti | Rujuk `SKILL.md` yang relevan di folder tersebut dalam prompt kerja | Menyusun plan implementasi per fase, TDD untuk parser Resume & deduplikasi OpenAlex/Semantic Scholar, serta gate verifikasi sebelum demo |
 | **Codex CLI (`AGENTS.md` + 47 Skill)** | `C:\Users\AHMAD\.codex\AGENTS.md` | Agent coding terminal mandiri yang membaca aturan global & 47 skill pusat | Jalankan `codex` di terminal dari folder target (`articomm/backend_fastapi` atau `articomm/flutter_app`) | Mengerjakan backend FastAPI (PyMuPDF Resume extractor + OpenAlex/Semantic Scholar + pytest) secara paralel sementara orang/sesi lain mengerjakan Flutter |
-| **OpenCode & Hermes** | `C:\Users\AHMAD\.config\opencode\` dan `C:\Users\AHMAD\.hermes\` | Agent CLI alternatif dengan direktori skill lokal | Jalankan via CLI masing-masing (catatan: OpenCode memuat `caveman/SKILL.md` secara tetap) | Cadangan untuk task terisolasi (mis. skrip pengujian API eksternal) jika diperlukan |
+| **OpenCode & Hermes** | `C:\Users\AHMAD\.config\opencode` dan `C:\Users\AHMAD\.hermes` | Agent CLI alternatif dengan direktori skill lokal | Jalankan via CLI masing-masing (catatan: OpenCode memuat `caveman/SKILL.md` secara tetap) | Cadangan untuk task terisolasi (mis. skrip pengujian API eksternal) jika diperlukan |
 | **Shared Dev Tools** | `D:\AHMAD\agent-hub-tools\node\playwright-cli.cmd`, `D:\AHMAD\agent-hub-tools\documents\Scripts\python.exe`, serta `Context7 Remote` MCP | Browser smoke test (`playwright-cli`), utility Python dokumen, dan lookup dokumentasi library versi terbaru | Panggil MCP Context7 di sesi agent untuk mengecek API terbaru `clerk_flutter`, `url_launcher`, OpenAlex, & Semantic Scholar | Memastikan integrasi `clerk_flutter` dan `url_launcher` sesuai versi SDK saat implementasi |
 
 ### 2.2 Usulan Cara Memakai & Menautkan Agent (Tanpa Mengeksekusi)
-* **Prinsip Tanpa Duplikasi:** Jangan memindahkan atau menyalin folder `superpowers/` atau `impeccable/` ke lokasi lain. Keduanya sudah berada di dalam workspace `articomm_project/` dan 47 skill pusat sudah terhubung melalui `C:\Users\AHMAD\.agents\skills\` serta `C:\Users\AHMAD\.gemini\config\skills\`.
+* **Prinsip Tanpa Duplikasi:** Jangan memindahkan atau menyalin folder `superpowers/` atau `impeccable/` ke lokasi lain. Keduanya sudah berada di dalam workspace `articomm_project/` dan 47 skill pusat sudah terhubung melalui `C:\Users\AHMAD\.agents\skills` serta `C:\Users\AHMAD\.gemini\config\skills`.
 * **Usulan Penautan Ringan (Opsional untuk Tahap Implementasi):**
   1. Buat **satu file `articomm/AGENTS.md`** berisi 15–20 baris aturan ringkas proyek (tujuan demo, daftar 5 halaman final, palet warna yang dipertahankan, endpoint API, serta referensi ke `articomm/docs/AUDIT_PRD_ARTICOMM.md`). Dengan begitu, baik Antigravity, Codex CLI, maupun OpenCode yang dijalankan di dalam `articomm/` langsung memahami konteks tanpa perlu mengimpor folder skill baru.
   2. Tetap panggil `impeccable` dan `superpowers` melalui **path asalnya** (`../../impeccable/.agent/skills/impeccable/SKILL.md` atau `superpowers/skills/.../SKILL.md`).
 
 ### 2.3 Lokasi yang Sudah Diperiksa & Jika Ada Agent Custom Lain
-* **Lokasi yang sudah diperiksa dalam sesi ini:** `articomm_project/` (termasuk `articomm/`, `impeccable/`, `meetily/`), `C:\Users\AHMAD\agent-hub\`, `C:\Users\AHMAD\.agents\`, `C:\Users\AHMAD\.gemini\config\`, `C:\Users\AHMAD\.claude\`, `C:\Users\AHMAD\.codex\`, `C:\Users\AHMAD\.config\opencode\`, `C:\Users\AHMAD\.hermes\`, dan `D:\AHMAD\agent-hub-tools\`.
+* **Lokasi yang sudah diperiksa dalam sesi ini:** `articomm_project/` (termasuk `articomm/`, `impeccable/`, `meetily/`), `C:\Users\AHMAD\agent-hub`, `C:\Users\AHMAD\.agents`, `C:\Users\AHMAD\.gemini\config`, `C:\Users\AHMAD\.claude`, `C:\Users\AHMAD\.codex`, `C:\Users\AHMAD\.config\opencode`, `C:\Users\AHMAD\.hermes`, dan `D:\AHMAD\agent-hub-tools`.
 * **Catatan:** Di `C:\Users\AHMAD\.claude\agents` dan `C:\Users\AHMAD\.codex\agents` tidak ditemukan file definisi agent custom tambahan; agent khusus UI berasal dari `impeccable/.claude/agents/` dan workflow engineering berasal dari `articomm/flutter_app/superpowers/skills/`.
 * **Jika Anda memiliki agent buatan sendiri di lokasi lain** (misalnya di folder proyek lain pada `D:\AHMAD\Documents\...` atau repositori khusus agent pribadi), mohon berikan **path spesifik folder tersebut** (contoh: `D:\AHMAD\Documents\<nama-folder-agent>`) agar dapat dimasukkan ke daftar referensi tim.
 
@@ -108,9 +110,9 @@ Pemeriksaan mencakup workspace `articomm_project/`, `C:\Users\AHMAD\agent-hub\`,
 * **Alur:** Pengguna masuk ke layar **Analyze**, memilih 1 file PDF jurnal telekomunikasi (maksimal 25 MB), lalu menekan tombol **Analisis**.
 * **Pemrosesan Backend (`POST /api/v1/resume`):**
   1. Validasi file `.pdf` dan ukuran (`≤ 25 MB`).
-  2. Ekstrak teks per halaman & struktur section menggunakan `PyMuPDF` (`fitz`), deteksi kolom/baris agar urutan abstrak–pendahuluan–metodologi–hasil–kesimpulan tetap terbaca rapi. Tolak dengan pesan jelas (`422`) jika PDF hasil scan tanpa text layer.
-  3. Ekstrak **8 komponen wajib** langsung dari isi PDF asli (menggunakan parser section berbasis struktur akademik + fallback ekstraksi kalimat kunci berbasis relevansi kata kunci telekomunikasi — ringan, deterministik, cepat `< 3 detik`, tanpa bergantung pada bobot GPU besar agar aman untuk demo besok):
-     1. **Judul** (`title`) — diambil dari blok judul halaman pertama (ukuran font terbesar / posisi atas) dengan fallback metadata PDF.
+  2. Ekstrak teks per halaman & struktur section menggunakan `PyMuPDF` (`fitz`), gunakan blok teks dari PDF dan batas heading untuk menemukan abstrak asli. Tolak dengan pesan jelas (`422`) jika PDF hasil scan tanpa text layer.
+  3. Susun **8 komponen wajib** dari teks asli PyMuPDF menggunakan Gemini 3.1 Flash-Lite dengan response schema. FastAPI memvalidasi JSON dan kategori topik dengan Pydantic:
+     1. **Judul** (`title`) — diambil Gemini dari judul asli yang muncul dalam teks PDF.
      2. **Ringkasan Singkat** (`short_summary`) — sintesis padat 2–4 kalimat dari Abstrak / inti kontribusi artikel.
      3. **Topik** (`topic`) — klasifikasi domain telekomunikasi (mis. *5G/6G & MIMO*, *IoT & LPWAN*, *Optical Fiber*, *Satellite NTN*, *Wireless Security*, *Network Optimization*) beserta sub-topik/kata kunci yang ditemukan di dokumen.
      4. **Masalah dan Tujuan** (`problem_and_objective`) — rumusan masalah dan tujuan penelitian yang diekstrak dari *Abstract* dan *Introduction*.
@@ -161,7 +163,11 @@ Pemeriksaan mencakup workspace `articomm_project/`, `C:\Users\AHMAD\agent-hub\`,
 
 ---
 
-## 4. Hasil Audit Terstruktur & Rencana Kerja (Menuju Demo Android Besok)
+#### Implementasi AI aktif
+
+Resume dan klasifikasi menggunakan `gemini-3.1-flash-lite`. Untuk Artikel Mirip, `gemini-embedding-001` membuat vektor dari judul dan abstrak asli yang tersedia. FastAPI mengurutkan vektor kandidat OpenAlex dan Semantic Scholar dengan cosine similarity dan mengembalikan maksimal lima tautan. Detail implementasi, timeout, cache, kuota, dan pengujian tersedia di [Arsitektur AI](ARSITEKTUR_AI.md).
+
+## 4. Hasil Audit Terstruktur dan Rencana Awal (Arsip)
 
 ### 4.1 Tabel Audit vs Target PRD Revisi
 
