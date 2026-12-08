@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "874680135259",
+    "project_id": "articomm-d5cb7",
+    "storage_bucket": "articomm-d5cb7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:874680135259:android:d4ceb4c899d30fdd8c197e",
+        "android_client_info": {
+          "package_name": "com.articomm.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBjAfYg7xUx6eFEpCcc6HJ3tTmwcViPcX0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

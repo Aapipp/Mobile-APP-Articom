@@ -1,0 +1,26 @@
+# Local configuration, service credentials, and signing keys
+.env
+.env.*
+!.env.example
+dart_defines*.json
+!dart_defines.example.json
+key.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*service-account*.json
+*firebase-adminsdk*.json
+
+# Python environments, caches, and coverage
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local copies of development tools
+/flutter_app/superpowers/
